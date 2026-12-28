@@ -53,10 +53,29 @@ Get-FileHash .\CodexUsageWidget.exe -Algorithm SHA256
 - **Drag & resize:** Drag any empty area to move the widget. Drag the **left or right window edge** to change width (wider layouts expand reset timers to show full day and local clock time). Position and width are saved in `%LOCALAPPDATA%\CodexUsageWidget\settings.json`.
 - **Footer controls:**
   - **`+`** — Add another OpenAI Codex account.
-  - **`● On top` / `○ On top`** — Toggle always-on-top mode (glows mint when enabled).
+  - **`⚙`** — Open **Appearance & Colors** (also available by right-clicking anywhere on the widget or its tray icon).
+  - **`● On top` / `○ On top`** — Toggle always-on-top mode (glows with your accent color when enabled).
   - **`↻`** — Refresh all cards immediately (automatic refresh runs every 60 seconds with no overlapping cycles; Claude refreshes every 5 minutes).
   - **`✕`** — Hide to the system tray (double-click the tray icon to restore).
-- **System tray menu** (right-click tray icon): **Show widget**, **Refresh all**, **Always on top**, **Start with Windows**, and **Quit**.
+- **Context & system tray menu** (right-click anywhere on the widget or tray icon): **Show widget**, **Refresh all**, **Appearance…**, **Always on top**, **Start with Windows**, **Hide to tray**, and **Quit**.
+
+## Appearance, Colors & Transparency
+
+Click **`⚙`** in the footer (or right-click → **Appearance…**) to customize the widget in real time:
+
+- **8 built-in color presets:** **Midnight** (default), **OLED Black**, **Graphite**, **Catppuccin**, **Tokyo Night**, **Nord**, **Emerald**, and **Daylight** (with automatic icon contrast adaptation on light backgrounds).
+- **Custom color pickers:** Click any of the 7 color chips (**Background**, **Text**, **Muted**, **Accent**, **Good ≥40%**, **Warn <40%**, **Low <15%**) to pick exact custom colors; hover, track, divider, and border shades adapt automatically.
+- **Window transparency:** Smooth **Opacity** slider from **35% to 100%** applied live to the desktop widget.
+- **Layout & bar styling:**
+  - **Bar color modes:** *Thresholds* (Green / Yellow / Red), *Accent + Low* (accent color above 15%, red alert under 15%), or *Pure Accent*.
+  - **Bar height:** Thin `2px`, default `3px`, `5px`, or thick `7px`.
+  - **Size scale:** `90%`, `100%`, `110%`, or `120%`.
+  - **Window corners:** `Sharp`, `Small round`, or `Rounded` (via Windows 11 DWM corner preferences).
+  - **Toggles:** Show/hide outer **Window border**, **Row dividers**, and **Mask emails** (`ac•••@example.com` for privacy when sharing screenshots or streaming).
+
+<p align="center">
+  <img src="docs/preview-themes.png" width="640" alt="AI Usage Widget shown in Midnight, Catppuccin, OLED Black, and Daylight color themes" />
+</p>
 
 <details>
 <summary>Expanded Codex card preview</summary>

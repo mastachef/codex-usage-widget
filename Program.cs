@@ -14,6 +14,7 @@ static class Program
         ApplicationConfiguration.Initialize();
         if(args.Contains("--provider-test"))
         {
+            Directory.CreateDirectory(Widget.DataRoot);
             var google=Sources.Google().GetAwaiter().GetResult();
             void Check(bool ok,string what){ if(!ok) throw new Exception(what); }
             var page=Sources.ClaudePage("Settings\nUsage\nYour usage\nPro\nHeads up. You\u2019ll run out before Wednesday\u2019s reset.\nCurrent session\n2x\nStarts with your first message\n2x usage until Jan 3\n0%\nThis week\n2x\n\nResets Wednesday 9:00 PM\n2x usage until Jan 3\nNow: day 4 of 7\n76%\nUsage we\u2019re covering for you\nClaude Duet credit\n\nResets Wed 9:00 PM\n$27.32 / $500 used\nLimit resets\n\n\nNo resets right now\n");
@@ -55,30 +56,62 @@ sealed class Settings
     public int Width { get; set; } = 410;
     public int Height { get; set; } = 510;
     public int DesignVersion { get; set; }
+
+    // Appearance, color & transparency customization
+    public string ThemePreset { get; set; } = "Midnight";
+    public string BackgroundColor { get; set; } = "#0A141E";
+    public string TextColor { get; set; } = "#EFF0F5";
+    public string MutedColor { get; set; } = "#8FADC2";
+    public string AccentColor { get; set; } = "#1DD2E6";
+    public string GoodColor { get; set; } = "#34C77B";
+    public string WarnColor { get; set; } = "#F0C440";
+    public string LowColor { get; set; } = "#F05454";
+    public int OpacityPercent { get; set; } = 100;
+    public string BarMode { get; set; } = "TrafficLight";
+    public int BarHeight { get; set; } = 3;
+    public int ScalePercent { get; set; } = 100;
+    public string CornerStyle { get; set; } = "Sharp";
+    public bool ShowBorder { get; set; } = true;
+    public bool ShowDividers { get; set; } = true;
+    public bool MaskEmails { get; set; }
 }
 sealed class Widget : Form
 {
     public static readonly string DataRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CodexUsageWidget");
     readonly string settingsFile = Path.Combine(DataRoot, "settings.json");
     readonly Settings settings;
+    internal Settings CurrentSettings => settings;
     readonly FlowLayoutPanel list = new BufferedFlowPanel() { Dock = DockStyle.Fill, AutoScroll = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(6, 0, 6, 0) };
+    readonly BufferedPanel footer = new() { Dock = DockStyle.Bottom, Height = 24 };
+    readonly SoftButton pin, add, appearanceBtn, refresh, hide;
+    readonly ToolStripMenuItem pinMenu;
+    readonly ContextMenuStrip menu = new();
     readonly ToolTip tips = new() { AutoPopDelay = 8000, InitialDelay = 400, ReshowDelay = 150 };
     readonly NotifyIcon tray;
     readonly List<AccountCard> accounts = new();
     readonly System.Windows.Forms.Timer timer = new() { Interval = 60000 };
+    readonly bool isPreview;
+    AppearanceForm? appearanceDialog;
     bool refreshing;
     public bool SigningIn { get; set; }
     public Widget(bool preview = false)
     {
+        isPreview = preview;
         Directory.CreateDirectory(DataRoot);
         try { settings = preview ? new Settings() : JsonSerializer.Deserialize<Settings>(File.ReadAllText(settingsFile)) ?? new(); } catch { settings = new(); }
         if (settings.DesignVersion < 1) { settings.Width = 410; settings.Height = 510; settings.DesignVersion = 1; }
         if (settings.DesignVersion < 2) { settings.Width = 300; settings.DesignVersion = 2; }
+        if (settings.OpacityPercent <= 0) settings.OpacityPercent = 100;
+        if (settings.BarHeight <= 0) settings.BarHeight = 3;
+        if (settings.ScalePercent <= 0) settings.ScalePercent = 100;
+        Theme.Apply(settings);
+
         Text = "AI Usage"; BackColor = Theme.Background; ForeColor = Theme.Text;
         using (var icon = typeof(Widget).Assembly.GetManifestResourceStream("CodexUsageWidget.Assets.CodexUsage.ico"))
             if (icon != null) { using var loaded = new Icon(icon); Icon = (Icon)loaded.Clone(); }
         Font = new Font("Segoe UI", 9); MinimumSize = new Size(280, 60);
         FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false;
+        Opacity = Math.Clamp(settings.OpacityPercent, 35, 100) / 100.0;
         ClientSize = new Size(Math.Clamp(settings.Width, 280, 1600), Math.Clamp(settings.Height, 280, 1600));
         Padding = new Padding(5, 3, 5, 2);
         TopMost = settings.Pinned; DoubleBuffered = true; ResizeRedraw = true;
@@ -86,28 +119,39 @@ sealed class Widget : Form
         var area = Screen.PrimaryScreen!.WorkingArea;
         Location = new Point(area.Right - Width - 24, area.Top + 70);
         if (Screen.AllScreens.Any(s => s.WorkingArea.IntersectsWith(new Rectangle(settings.X, settings.Y, Width, Height)))) Location = new Point(settings.X, settings.Y);
-        var pin = (SoftButton)Button("", 186, 2, 60, 20); pin.Name = "AlwaysOnTop";
-        var pinMenu = new ToolStripMenuItem("Always on top") { Checked = TopMost };
-        void UpdatePin() { pin.Text = TopMost ? "● On top" : "○ On top"; pin.Selected = TopMost; pin.ForeColor = TopMost ? Theme.Mint : Theme.Muted; pinMenu.Checked = TopMost; tips.SetToolTip(pin, "Always on top: " + (TopMost ? "On" : "Off")); pin.Invalidate(); }
+
+        pin = (SoftButton)Button("", 186, 2, 60, 20); pin.Name = "AlwaysOnTop";
+        pinMenu = new ToolStripMenuItem("Always on top") { Checked = TopMost };
         void TogglePin() { TopMost = settings.Pinned = !TopMost; UpdatePin(); if (!preview) Save(); }
         UpdatePin(); pin.Click += (_, _) => TogglePin(); pinMenu.Click += (_, _) => TogglePin();
-        var footer = new BufferedPanel { Dock = DockStyle.Bottom, Height = 24 };
-        var add = Button("+", 2, 2, 24, 20); add.Font = new Font("Segoe UI", 10); add.ForeColor = Theme.Muted; tips.SetToolTip(add, "Add Codex account");
+
+        add = (SoftButton)Button("+", 2, 2, 24, 20); add.Font = new Font("Segoe UI", 10); add.ForeColor = Theme.Muted; tips.SetToolTip(add, "Add Codex account");
         add.Click += async (_, _) => { if (SigningIn) { MessageBox.Show(this, "Finish or cancel the current sign-in first."); return; } var card = AddProfile(Guid.NewGuid().ToString("N")); Save(); list.ScrollControlIntoView(card); await card.SignIn(); };
-        var refresh = Button("↻", 276, 2, 24, 20); refresh.Font = new Font("Segoe UI", 10); refresh.ForeColor = Theme.Muted; refresh.Click += async (_, _) => await RefreshAll(true); tips.SetToolTip(refresh, "Refresh all · automatic every minute (Claude every 5 minutes)");
-        var hide = Button("✕", 300, 2, 24, 20); hide.ForeColor = Theme.Muted; hide.Click += (_, _) => Hide(); tips.SetToolTip(hide, "Hide to tray · right-click the tray icon to quit");
-        footer.Controls.AddRange(new Control[] { add, refresh, pin, hide });
-        footer.SizeChanged += (_, _) => { hide.Left = footer.Width - hide.Width - 2; refresh.Left = hide.Left - refresh.Width; pin.Left = refresh.Left - pin.Width; };
-        list.Padding = Padding.Empty; Draggable(this); Draggable(footer); Draggable(list); list.ControlAdded += (_, e) => Draggable(e.Control!); list.Layout += (_, _) => FitCards(); Controls.Add(list); Controls.Add(footer);
-        list.HandleCreated += (_, _) => Native.SetWindowTheme(list.Handle, "DarkMode_Explorer", null);
-        list.SizeChanged += (_, _) => FitCards();
-        var menu = new ContextMenuStrip();
+
+        appearanceBtn = (SoftButton)Button("⚙", 26, 2, 24, 20); appearanceBtn.Font = new Font("Segoe UI", 9.25f); appearanceBtn.ForeColor = Theme.Muted; tips.SetToolTip(appearanceBtn, "Appearance, colors & transparency");
+        appearanceBtn.Click += (_, _) => OpenAppearance();
+
+        refresh = (SoftButton)Button("↻", 276, 2, 24, 20); refresh.Font = new Font("Segoe UI", 10); refresh.ForeColor = Theme.Muted; refresh.Click += async (_, _) => await RefreshAll(true); tips.SetToolTip(refresh, "Refresh all · automatic every minute (Claude every 5 minutes)");
+        hide = (SoftButton)Button("✕", 300, 2, 24, 20); hide.ForeColor = Theme.Muted; hide.Click += (_, _) => Hide(); tips.SetToolTip(hide, "Hide to tray · right-click the tray icon to quit");
+        footer.Controls.AddRange(new Control[] { add, appearanceBtn, refresh, pin, hide });
+        footer.SizeChanged += (_, _) => LayoutFooter();
+
         menu.Items.Add("Show widget", null, (_, _) => Reveal());
         menu.Items.Add("Refresh all", null, async (_, _) => await RefreshAll(true));
+        menu.Items.Add("Appearance…", null, (_, _) => OpenAppearance());
         menu.Items.Add(pinMenu);
         menu.Items.Add("Start with Windows", null, (_, _) => ToggleStartup());
+        menu.Items.Add("Hide to tray", null, (_, _) => Hide());
         menu.Items.Add("Quit", null, (_, _) => Close());
-        tray = new NotifyIcon { Icon = Icon, Text = "AI Usage", Visible = true, ContextMenuStrip = menu };
+        ContextMenuStrip = footer.ContextMenuStrip = list.ContextMenuStrip = menu;
+
+        list.Padding = Padding.Empty; Draggable(this); Draggable(footer); Draggable(list);
+        list.ControlAdded += (_, e) => { Draggable(e.Control!); e.Control!.ContextMenuStrip = menu; };
+        list.Layout += (_, _) => FitCards(); Controls.Add(list); Controls.Add(footer);
+        list.HandleCreated += (_, _) => Native.SetWindowTheme(list.Handle, Theme.IsLight ? "Explorer" : "DarkMode_Explorer", null);
+        list.SizeChanged += (_, _) => FitCards();
+
+        tray = new NotifyIcon { Icon = Icon, Text = "AI Usage", Visible = !preview, ContextMenuStrip = menu };
         tray.DoubleClick += (_, _) => Reveal();
         foreach (var id in settings.Profiles.ToArray().Where(id => Guid.TryParseExact(id, "N", out _)).Distinct()) AddProfile(id);
         if (accounts.Count == 0) AddProfile(Guid.NewGuid().ToString("N"));
@@ -119,8 +163,53 @@ sealed class Widget : Form
         }
         if (!preview) Shown += async (_, _) => await RefreshAll();
         timer.Tick += async (_, _) => await RefreshAll(); if (!preview) timer.Start();
-        FormClosing += (_, _) => { timer.Stop(); settings.X = Left; settings.Y = Top; settings.Width = ClientSize.Width; settings.Height = ClientSize.Height; if (!preview) Save(); tray.Dispose(); foreach (var card in accounts) card.Shutdown(); };
+        FormClosing += (_, _) => { timer.Stop(); appearanceDialog?.Close(); settings.X = Left; settings.Y = Top; settings.Width = ClientSize.Width; settings.Height = ClientSize.Height; if (!preview) Save(); tray.Dispose(); foreach (var card in accounts) card.Shutdown(); };
     }
+    void UpdatePin()
+    {
+        pin.Text = TopMost ? "● On top" : "○ On top";
+        pin.Selected = TopMost;
+        pin.ForeColor = TopMost ? Theme.Mint : Theme.Muted;
+        pinMenu.Checked = TopMost;
+        tips.SetToolTip(pin, "Always on top: " + (TopMost ? "On" : "Off"));
+        pin.Invalidate();
+    }
+    void LayoutFooter()
+    {
+        int h = Theme.S(24), btnH = Theme.S(20), btnW = Theme.S(24), pinW = Theme.S(64), y = (h - btnH) / 2;
+        footer.Height = h;
+        add.SetBounds(2, y, btnW, btnH);
+        appearanceBtn.SetBounds(2 + btnW, y, btnW, btnH);
+        hide.SetBounds(footer.Width - btnW - 2, y, btnW, btnH);
+        refresh.SetBounds(hide.Left - btnW, y, btnW, btnH);
+        pin.SetBounds(refresh.Left - pinW, y, pinW, btnH);
+    }
+    public void OpenAppearance()
+    {
+        Reveal();
+        if (appearanceDialog != null && !appearanceDialog.IsDisposed) { appearanceDialog.Activate(); return; }
+        appearanceDialog = new AppearanceForm(this, settings);
+        appearanceDialog.FormClosed += (_, _) => appearanceDialog = null;
+        appearanceDialog.Show(this);
+    }
+    public void ApplyAppearance()
+    {
+        Theme.Apply(settings);
+        Opacity = Math.Clamp(settings.OpacityPercent, 35, 100) / 100.0;
+        BackColor = footer.BackColor = list.BackColor = Theme.Background;
+        ForeColor = Theme.Text;
+        ApplyDwmAttributes();
+        if (list.IsHandleCreated) Native.SetWindowTheme(list.Handle, Theme.IsLight ? "Explorer" : "DarkMode_Explorer", null);
+        add.ForeColor = appearanceBtn.ForeColor = refresh.ForeColor = hide.ForeColor = Theme.Muted;
+        UpdatePin();
+        LayoutFooter();
+        foreach (var card in list.Controls.OfType<AccountCard>()) card.ApplyTheme();
+        foreach (var card in list.Controls.OfType<ProviderCard>()) card.ApplyTheme();
+        FitCards();
+        Invalidate(true);
+        Update();
+    }
+    public void SaveSettings() { if (!isPreview) Save(); }
     public static Button Button(string text, int x, int y, int width, int height = 27) => new SoftButton { Text = text, Location = new Point(x, y), Size = new Size(width, height), TabStop = true };
     AccountCard AddProfile(string id)
     {
@@ -136,7 +225,7 @@ sealed class Widget : Form
         try
         {
             var area = Screen.FromControl(this).WorkingArea;
-            int height = list.Controls.Cast<Control>().Sum(c => c.Height) + 24 + Padding.Vertical;
+            int height = list.Controls.Cast<Control>().Sum(c => c.Height) + footer.Height + Padding.Vertical;
             Height = Math.Min(height, area.Height);
             if (Visible && Bottom > area.Bottom && Top > area.Top) Top = Math.Max(area.Top, area.Bottom - Height);
             foreach (var card in list.Controls.OfType<Panel>()) card.Width = list.ClientSize.Width;
@@ -193,16 +282,25 @@ sealed class Widget : Form
         int x = (short)(m.LParam.ToInt64() & 0xffff) - Left;   // left and right edges resize
         if (x < 5) m.Result = (IntPtr)10; else if (x >= Width - 5) m.Result = (IntPtr)11;
     }
+    void ApplyDwmAttributes()
+    {
+        if (!IsHandleCreated) return;
+        int dark = Theme.IsLight ? 0 : 1;
+        Native.DwmSetWindowAttribute(Handle, 20, ref dark, sizeof(int));
+        int corner = Theme.CornerStyle switch { "Rounded" => 2, "SmallRound" => 3, _ => 1 };
+        Native.DwmSetWindowAttribute(Handle, 33, ref corner, sizeof(int));
+    }
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
-        int enabled = 1;
-        Native.DwmSetWindowAttribute(Handle, 20, ref enabled, sizeof(int));
+        ApplyDwmAttributes();
     }
     protected override void OnPaint(PaintEventArgs e)
     {
         base.OnPaint(e);
-        using var edge = new Pen(Color.FromArgb(42, 64, 82)); e.Graphics.DrawRectangle(edge, 0, 0, Width - 1, Height - 1);
+        if (!Theme.ShowBorder) return;
+        using var edge = new Pen(Theme.Border);
+        e.Graphics.DrawRectangle(edge, 0, 0, Width - 1, Height - 1);
     }
     protected override void OnResizeEnd(EventArgs e)
     {
@@ -219,7 +317,7 @@ sealed class Widget : Form
 
 sealed class AccountCard : Panel
 {
-    public static readonly Color Teal = Theme.Mint;
+    public static Color Teal => Theme.Mint;
     readonly Widget owner;
     public string ProfileId { get; }
     Rpc? rpc;
@@ -232,7 +330,7 @@ sealed class AccountCard : Panel
     readonly System.Windows.Forms.Timer clock = new() { Interval = 15000 };
     public AccountCard(Widget parent, string id)
     {
-        owner = parent; ProfileId = id; Size = new Size(300, 110); Margin = Padding.Empty; DoubleBuffered = true; ResizeRedraw = true; BackColor = Theme.Background;
+        owner = parent; ProfileId = id; Size = new Size(300, Theme.S(110)); Margin = Padding.Empty; DoubleBuffered = true; ResizeRedraw = true; BackColor = Theme.Background;
         login = Widget.Button("Sign in", 14, 106, 90); login.Click += async (_, _) => await SignIn();
         copyLink = Widget.Button("Copy sign-in link", 110, 106, 166);
         copyLink.Click += async (_, _) =>
@@ -246,11 +344,19 @@ sealed class AccountCard : Panel
         };
         remove = Widget.Button("Remove", 282, 106, 64); remove.ForeColor = Theme.Muted; remove.Click += async (_, _) => await owner.Remove(this);
         Controls.AddRange(new Control[] { login, copyLink, remove }); clock.Tick += (_, _) => Invalidate(); clock.Start();
-        SizeChanged += (_, _) => { remove.Left = Width - 78; copyLink.Width = Width - 194; Invalidate(); };
+        SizeChanged += (_, _) => { remove.Left = Width - 78; copyLink.Width = Math.Max(80, Width - 194); Invalidate(); };
         MouseEnter += (_, _) => { hovered = true; Invalidate(); };
         MouseLeave += (_, _) => { hovered = false; Invalidate(); };
         Cursor = Cursors.Hand;
-        Click += (_, _) => { if (data != null) { expanded = !expanded; LayoutCard(); Invalidate(); } };
+        MouseClick += (_, e) => { if (e.Button == MouseButtons.Left && data != null) { expanded = !expanded; LayoutCard(); Invalidate(); } };
+    }
+    public void ApplyTheme()
+    {
+        BackColor = Theme.Background;
+        login.ForeColor = copyLink.ForeColor = Theme.Text;
+        remove.ForeColor = Theme.Muted;
+        LayoutCard();
+        Invalidate(true);
     }
     async Task<Rpc> Connect()
     {
@@ -311,7 +417,7 @@ sealed class AccountCard : Panel
     void LayoutCard()
     {
         int rows = data == null ? 0 : Usage.Buckets(data).Count();
-        Height = data == null ? 110 : expanded ? 90 + rows * 148 + (data["rateLimitResetCredits"] != null ? 22 : 0) : Theme.CardHeight;
+        Height = data == null ? Theme.S(110) : expanded ? Theme.S(90) + rows * (Theme.S(148) + Math.Max(0, Theme.BarHeight - 3) * 2) + (data["rateLimitResetCredits"] != null ? Theme.S(22) : 0) : Theme.CardHeight;
         login.Visible = copyLink.Visible = remove.Visible = data == null || expanded;
         login.Top = copyLink.Top = remove.Top = Height - 41;
     }
@@ -323,7 +429,7 @@ sealed class AccountCard : Panel
         if (data != null && status.Length > 0) info += " · " + status;
         else if (updated is { } time) info += $" · {time:h:mm tt}";
         if (data != null && !expanded && data["rateLimitResetCredits"]?["availableCount"] is { } resets) info += $" · {resets} reset{(resets.ToString() == "1" ? "" : "s")}";
-        Theme.Header(g, Width, Theme.CodexLogo, email, info, status.StartsWith("Unavailable") ? Color.Salmon : Theme.Muted);
+        Theme.Header(g, Width, Theme.CodexLogo, Theme.DisplayName(email), info, status.StartsWith("Unavailable") ? Theme.Low : Theme.Muted);
         if (data != null && !expanded)
         {
             var bucket = data["rateLimitsByLimitId"]?["codex"] ?? Usage.Buckets(data).FirstOrDefault().Item2;
@@ -333,22 +439,22 @@ sealed class AccountCard : Panel
             return;
         }
         var updateText = status.Length > 0 ? status : updated is { } t ? $"Updated {t:h:mm:ss tt} · local reset times" : "No usage data yet";
-        Theme.Label(g, updateText, new Rectangle(14, 25, Width - 28, 18), 7.5f, status.StartsWith("Unavailable") ? Color.Salmon : Theme.Muted);
-        int detailY = 50;
+        Theme.Label(g, updateText, new Rectangle(14, Theme.S(25), Width - 28, Theme.S(18)), Theme.SF(7.5f), status.StartsWith("Unavailable") ? Theme.Low : Theme.Muted);
+        int detailY = Theme.S(50);
         if (data != null)
         {
             foreach (var (name, bucket) in Usage.Buckets(data))
             {
-                Theme.Label(g, name.ToUpperInvariant(), new Rectangle(14, detailY, Width - 28, 16), 7.5f, Theme.Muted, true); detailY += 18;
-                Window(g, bucket["primary"], "5-hour", detailY); detailY += 54;
-                Window(g, bucket["secondary"], "Weekly", detailY); detailY += 54;
+                Theme.Label(g, name.ToUpperInvariant(), new Rectangle(14, detailY, Width - 28, Theme.S(16)), Theme.SF(7.5f), Theme.Muted, true); detailY += Theme.S(18);
+                Window(g, bucket["primary"], "5-hour", detailY); detailY += Theme.S(54) + Math.Max(0, Theme.BarHeight - 3);
+                Window(g, bucket["secondary"], "Weekly", detailY); detailY += Theme.S(54) + Math.Max(0, Theme.BarHeight - 3);
                 var credits = bucket["credits"];
-                if (credits != null) Theme.Label(g, credits["unlimited"]?.GetValue<bool>() == true ? "Credits  ·  Unlimited" : "Credits  ·  " + (credits["balance"]?.ToString() ?? "Unavailable"), new Rectangle(14, detailY, Width - 28, 18), 8, Theme.Muted);
-                detailY += 22;
+                if (credits != null) Theme.Label(g, credits["unlimited"]?.GetValue<bool>() == true ? "Credits  ·  Unlimited" : "Credits  ·  " + (credits["balance"]?.ToString() ?? "Unavailable"), new Rectangle(14, detailY, Width - 28, Theme.S(18)), Theme.SF(8), Theme.Muted);
+                detailY += Theme.S(22);
             }
-            if (data["rateLimitResetCredits"] is { } reset) Theme.Label(g, $"Reset credits  ·  {reset["availableCount"]}", new Rectangle(14, detailY, Width - 28, 18), 8, Theme.Muted);
+            if (data["rateLimitResetCredits"] is { } reset) Theme.Label(g, $"Reset credits  ·  {reset["availableCount"]}", new Rectangle(14, detailY, Width - 28, Theme.S(18)), Theme.SF(8), Theme.Muted);
         }
-        else Theme.Label(g, loggingIn ? "Finish signing in to see your limits." : "Your limits, together in one place.", new Rectangle(14, 44, Width - 28, 18), 8, Theme.Muted);
+        else Theme.Label(g, loggingIn ? "Finish signing in to see your limits." : "Your limits, together in one place.", new Rectangle(14, Theme.S(44), Width - 28, Theme.S(18)), Theme.SF(8), Theme.Muted);
     }
     static string WindowName(JsonNode? w, string fallback)
     {
@@ -358,10 +464,10 @@ sealed class AccountCard : Panel
     void Window(Graphics g, JsonNode? w, string name, int y)
     {
         var value = Usage.Remaining(w); var color = Theme.Level(value);
-        Theme.Label(g, WindowName(w, name), new Rectangle(14, y, 130, 20), 8.5f, Theme.Text);
-        Theme.Label(g, value is { } n ? $"{n:0.#}% left" : "Unavailable", new Rectangle(Width - 134, y, 120, 20), 9, color, true, true);
-        Theme.Bar(g, new RectangleF(14, y + 24, Width - 28, 3), value, color);
-        Theme.Label(g, Usage.Reset(w), new Rectangle(14, y + 32, Width - 28, 16), 7.5f, Theme.Muted);
+        Theme.Label(g, WindowName(w, name), new Rectangle(14, y, Theme.S(130), Theme.S(20)), Theme.SF(8.5f), Theme.Text);
+        Theme.Label(g, value is { } n ? $"{n:0.#}% left" : "Unavailable", new Rectangle(Width - Theme.S(134), y, Theme.S(120), Theme.S(20)), Theme.SF(9), color, true, true);
+        Theme.Bar(g, new RectangleF(14, y + Theme.S(24), Width - 28, Theme.BarHeight), value, color);
+        Theme.Label(g, Usage.Reset(w), new Rectangle(14, y + Theme.S(29) + Theme.BarHeight, Width - 28, Theme.S(16)), Theme.SF(7.5f), Theme.Muted);
     }
 
 }
@@ -391,6 +497,34 @@ static class Tests
             google.Set(new("Google AI Pro · 1:24 PM", [new("5-hour", 95.5, DateTimeOffset.Now.AddHours(1.7)), new("Weekly", 84.5, DateTimeOffset.Now.AddDays(6.2)), new("500 credits  ·  100 flow")]));
             widget.Location = new Point(-10000, -10000); widget.Show(); Application.DoEvents(); typeof(Widget).GetMethod("FitCards", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.Invoke(widget, null); panel.PerformLayout();
             using var bitmap = new Bitmap(widget.Width, widget.Height); widget.DrawToBitmap(bitmap, new Rectangle(Point.Empty, widget.Size)); bitmap.Save(Path.Combine(AppContext.BaseDirectory, "preview-compact.png"));
+
+            // Generate 2x2 theme showcase image before modifying card expansion
+            string[] showcasePresets = ["Midnight", "Catppuccin", "OLED Black", "Daylight"];
+            var shots = new List<Bitmap>();
+            foreach (var presetName in showcasePresets)
+            {
+                Theme.ApplyPresetToSettings(widget.CurrentSettings, presetName);
+                widget.ApplyAppearance();
+                Application.DoEvents();
+                var shot = new Bitmap(widget.Width, widget.Height);
+                widget.DrawToBitmap(shot, new Rectangle(Point.Empty, widget.Size));
+                shots.Add(shot);
+            }
+            int gap = 12, cellW = shots[0].Width, cellH = shots[0].Height;
+            using (var grid = new Bitmap(cellW * 2 + gap * 3, cellH * 2 + gap * 3))
+            {
+                using var gg = Graphics.FromImage(grid);
+                gg.Clear(Color.FromArgb(13, 17, 23));
+                for (int idx = 0; idx < shots.Count; idx++)
+                    gg.DrawImage(shots[idx], gap + (idx % 2) * (cellW + gap), gap + (idx / 2) * (cellH + gap));
+                grid.Save(Path.Combine(AppContext.BaseDirectory, "preview-themes.png"));
+            }
+            foreach (var s in shots) s.Dispose();
+            Check(Theme.IsLight, "Daylight theme switches Theme.IsLight on");
+            Theme.ApplyPresetToSettings(widget.CurrentSettings, "Midnight");
+            widget.ApplyAppearance();
+            Check(!Theme.IsLight, "Midnight theme switches Theme.IsLight off");
+
             typeof(AccountCard).GetField("expanded", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.SetValue(previews[0], true);
             typeof(AccountCard).GetMethod("LayoutCard", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.Invoke(previews[0], null);
             panel.PerformLayout(); using (var expandedBitmap = new Bitmap(widget.Width, widget.Height)) { widget.DrawToBitmap(expandedBitmap, new Rectangle(Point.Empty, widget.Size)); expandedBitmap.Save(Path.Combine(AppContext.BaseDirectory, "preview-expanded.png")); }
@@ -400,7 +534,7 @@ static class Tests
             var corner = new Point(widget.Right - 2, widget.Top + widget.Height / 2);
             var hit = Native.SendMessage(widget.Handle, 0x84, IntPtr.Zero, (IntPtr)((corner.Y << 16) | (corner.X & 0xffff)));
             Check(hit == (IntPtr)11, "Right edge resizes the window");
-            Check(widget.FormBorderStyle == FormBorderStyle.None && widget.Height == panel.Controls.Cast<Control>().Sum(c => c.Height) + 24 + widget.Padding.Vertical, "No title bar and height fits the cards");
+            Check(widget.FormBorderStyle == FormBorderStyle.None && widget.Height == panel.Controls.Cast<Control>().Sum(c => c.Height) + Theme.S(24) + widget.Padding.Vertical, "No title bar and height fits the cards");
             for (int step = 0; step < 24; step++)
             {
                 widget.ClientSize = new Size(360 + step * 13, 300 + step * 17);
@@ -408,10 +542,38 @@ static class Tests
                 Check(widget.Visible && widget.Region == null && panel.Visible, $"Resize step {step + 1} keeps content visible");
             }
             widget.ClientSize = new Size(680, 820); Application.DoEvents();
-            var pin = widget.Controls.OfType<Panel>().SelectMany(panel => panel.Controls.OfType<Button>()).Single(button => button.Name == "AlwaysOnTop");
+            var pin = widget.Controls.OfType<Panel>().SelectMany(p => p.Controls.OfType<Button>()).Single(button => button.Name == "AlwaysOnTop");
             pin.PerformClick(); Check(!widget.TopMost && !((SoftButton)pin).Selected, "Always-on-top control turns off");
             pin.PerformClick(); Check(widget.TopMost && ((SoftButton)pin).Selected, "Always-on-top control turns on");
             using (var resized = new Bitmap(widget.Width, widget.Height)) { widget.DrawToBitmap(resized, new Rectangle(Point.Empty, widget.Size)); resized.Save(Path.Combine(AppContext.BaseDirectory, "preview-resized.png")); }
+
+            // Verify appearance customization controls (custom colors, opacity, bar modes, scaling, masking)
+            widget.CurrentSettings.ThemePreset = "Custom";
+            widget.CurrentSettings.BackgroundColor = "#12131A";
+            widget.CurrentSettings.AccentColor = "#FF66AA";
+            widget.CurrentSettings.OpacityPercent = 80;
+            widget.CurrentSettings.BarMode = "PureAccent";
+            widget.CurrentSettings.BarHeight = 5;
+            widget.CurrentSettings.ScalePercent = 110;
+            widget.CurrentSettings.MaskEmails = true;
+            widget.ApplyAppearance();
+            Check(Math.Abs(widget.Opacity - 0.80) < 0.01, "Opacity customization applies to window");
+            Check(Theme.Level(25) == Theme.Mint && Theme.Mint == Color.FromArgb(0xFF, 0x66, 0xAA), "Custom accent and PureAccent bar mode apply");
+            Check(Theme.BarHeight == 5 && Math.Abs(Theme.Scale - 1.1f) < 0.01f, "Bar thickness and size scale apply");
+            Check(Theme.DisplayName("account1@example.com") == "ac•••@example.com", "Email masking obscures local part");
+            using (var dlg = new AppearanceForm(widget, widget.CurrentSettings))
+            {
+                dlg.SyncControls();
+                Check(dlg.Controls.Count > 15, "Appearance dialog initializes controls");
+            }
+            Theme.ApplyPresetToSettings(widget.CurrentSettings, "Midnight");
+            widget.CurrentSettings.OpacityPercent = 100;
+            widget.CurrentSettings.BarMode = "TrafficLight";
+            widget.CurrentSettings.BarHeight = 3;
+            widget.CurrentSettings.ScalePercent = 100;
+            widget.CurrentSettings.MaskEmails = false;
+            widget.ApplyAppearance();
+
             foreach (var card in previews) card.Shutdown();
             widget.Close();
         }

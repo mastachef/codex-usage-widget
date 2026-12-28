@@ -204,6 +204,7 @@ sealed class ProviderCard : Panel
         name=claude ? "Claude" : "Antigravity";
         try { if(claude && File.ReadAllText(File.Exists(CliConnected) ? CliConnected : Connected) is var saved && saved.Contains('@')) name=saved; } catch { }
         Margin=Padding.Empty;
+        BackColor=Theme.Background;
         Height=Theme.CardHeight;
         DoubleBuffered=ResizeRedraw=true;
         if(claude)
@@ -215,12 +216,19 @@ sealed class ProviderCard : Panel
             connect.Click+=async (_,_)=>await Connect();
         }
     }
+    public void ApplyTheme()
+    {
+        BackColor=Theme.Background;
+        if(connect!=null){ connect.ForeColor=Theme.Mint; connect.Invalidate(); }
+        Height=Theme.CardHeight+(Extra(snapshot).Length>0 ? Theme.S(14) : 0);
+        Invalidate();
+    }
     internal void Set(Snapshot value, bool connected=true)
     {
         if(IsDisposed) return;
         snapshot=value;
         if(connect!=null) connect.Visible=!connected;
-        Height=Theme.CardHeight+(Extra(value).Length>0 ? 14 : 0);
+        Height=Theme.CardHeight+(Extra(value).Length>0 ? Theme.S(14) : 0);
         Invalidate();
     }
     public async Task RefreshData(bool manual)
@@ -398,12 +406,13 @@ sealed class ProviderCard : Panel
     {
         base.OnPaint(e); var g=e.Graphics; g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
         Theme.Card(g,Size,false);
-        Theme.Header(g,Width-(connect?.Visible==true?54:0),claude?Theme.ClaudeLogo:Theme.AntigravityLogo,name,snapshot.Caption,Theme.Muted);
+        Theme.Header(g,Width-(connect?.Visible==true?54:0),claude?Theme.ClaudeLogo:Theme.AntigravityLogo,Theme.DisplayName(name),snapshot.Caption,Theme.Muted);
         int column=(Width-2*Theme.Edge-Theme.Gap)/2, i=0;
         foreach(var r in snapshot.Rows.Where(r=>r.Left!=null).Take(2))
             Theme.Metric(g,Theme.Edge+i++*(column+Theme.Gap),column,r.Name,r.Left,r.Note ?? ResetText(r));
-        if(i==0) Theme.Label(g,"No usage yet",new Rectangle(Theme.Edge,25,Width-16,16),7.5f,Theme.Muted);
-        Theme.Label(g,Extra(snapshot),new Rectangle(Theme.Edge,48,Width-16,14),7,Theme.Muted);
+        if(i==0) Theme.Label(g,"No usage yet",new Rectangle(Theme.Edge,Theme.S(25),Width-16,Theme.S(16)),Theme.SF(7.5f),Theme.Muted);
+        int extraY=Theme.S(43)+Theme.BarHeight+2;
+        Theme.Label(g,Extra(snapshot),new Rectangle(Theme.Edge,extraY,Width-16,Theme.S(14)),Theme.SF(7),Theme.Muted);
     }
     static string ResetText(Meter m)
     {
