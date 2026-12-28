@@ -5,18 +5,17 @@
     <UseWindowsForms>true</UseWindowsForms>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <Version>0.3.0</Version>
+    <Version>0.4.0</Version>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\CodexUsage.ico</ApplicationIcon>
     <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
     <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
     <DebugType>none</DebugType>
     <DebugSymbols>false</DebugSymbols>
   </PropertyGroup>
-
+  <ItemGroup><EmbeddedResource Include="Assets\CodexUsage.ico" /><EmbeddedResource Include="Assets\*.png" /></ItemGroup>
   <ItemGroup>
-    <EmbeddedResource Include="Assets\CodexUsage.ico">
-      <LogicalName>CodexUsageWidget.Assets.CodexUsage.ico</LogicalName>
-    </EmbeddedResource>
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.3537.50" />
   </ItemGroup>
 </Project>

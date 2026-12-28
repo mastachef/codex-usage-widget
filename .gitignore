@@ -2,7 +2,15 @@
 bin/
 obj/
 publish/
-publish-next/
+publish-*/
+
+# Local scratch / archive files
+.release/
+protocol/
+scripts/
+*.zip
+*.original
+*.bak
 
 # Visual Studio / Rider / VS Code
 .vs/
@@ -13,10 +21,11 @@ publish-next/
 *.userosscache
 *.sln.docstates
 
-# Test/generated artifacts
+# Test / generated artifacts
 *-results.txt
-preview-*.png
-live-*.png
+providers.json
+/preview-*.png
+/live-*.png
 
 # OS junk
 Thumbs.db

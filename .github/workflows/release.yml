@@ -35,10 +35,13 @@ jobs:
         run: |
           dotnet publish -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o publish
 
-      - name: Run self-test
+      - name: Run UI and provider verification
         shell: pwsh
         run: |
-          .\publish\CodexUsageWidget.exe --self-test
+          $ui = Start-Process -FilePath .\publish\CodexUsageWidget.exe -ArgumentList '--ui-test' -Wait -PassThru
+          if ($ui.ExitCode -ne 0 -or -not (Test-Path .\publish\ui-test-results.txt)) { throw "UI test failed with exit code $($ui.ExitCode)" }
+          $prov = Start-Process -FilePath .\publish\CodexUsageWidget.exe -ArgumentList '--provider-test' -Wait -PassThru
+          if ($prov.ExitCode -ne 0 -or -not (Test-Path .\providers.json)) { throw "Provider test failed with exit code $($prov.ExitCode)" }
 
       - name: Generate SHA-256 checksum
         shell: pwsh
@@ -61,4 +64,4 @@ jobs:
             git push origin $env:TAG
           }
 
-          gh release create $env:TAG "publish/CodexUsageWidget.exe" "publish/SHA256SUMS.txt" --title "Codex Usage Widget v$env:VERSION" --generate-notes --latest
+          gh release create $env:TAG "publish/CodexUsageWidget.exe" "publish/SHA256SUMS.txt" --title "AI Usage Widget v$env:VERSION" --generate-notes --latest
